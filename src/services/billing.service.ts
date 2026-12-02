@@ -1,7 +1,7 @@
 import {
   BadRequestError,
   NotFoundError,
-  TooManyRequestError,
+  TooManyRequestsError,
   PaymentRequiredError,
   ConflictError,
 } from "../errors/app-error.js";
@@ -52,8 +52,8 @@ export class BillingService {
       throw new BadRequestError(
         `Plan code: ${data.planCode} is not available!`,
       );
-    const email = await this.tenantRepo.findByEmail(data.email);
-    if (email) {
+    const emailExists = await this.tenantRepo.findByEmail(data.email);
+    if (emailExists) {
       throw new BadRequestError(`Email ${data.email} already exists!`);
     }
 
@@ -74,19 +74,11 @@ export class BillingService {
     try {
       await client.query("BEGIN");
 
-      const subscriptionResult = await client.query(
-        `SELECT
-          s.current_period_start,
-          s.current_period_end,
-          p.max_tokens_per_month,
-          p.max_api_calls_per_month
-          FROM subscriptions s
-          JOIN plans p ON p.id = s.plan_id
-          WHERE s.tenant_id = $1
-          FOR UPDATE OF s;`,
-        [tenantId],
+      const subscription = await this.tenantRepo.findSubscriptionForUpdate(
+        tenantId,
+        client,
       );
-      if (subscriptionResult.rows.length === 0) {
+      if (!subscription) {
         throw new NotFoundError(`Tenant with id ${tenantId} is not found!`);
       }
 
@@ -106,26 +98,18 @@ export class BillingService {
         return existingEvent;
       }
 
-      const tenant = await this.tenantRepo.findByIdWithSubscription(
-        tenantId,
-        client,
-      );
-      if (!tenant) {
-        throw new NotFoundError(`Tenant with id ${tenantId} is not found!`);
-      }
-
       const usage = await this.usageRepo.getPeriodUsageSummary(
         tenantId,
-        tenant.subscription.currentPeriodStart,
-        tenant.subscription.currentPeriodEnd,
+        subscription.currentPeriodStart,
+        subscription.currentPeriodEnd,
         client,
       );
 
       if (
-        usage.totalApiCalls >= tenant.subscription.maxApiCallsPerMonth ||
-        usage.totalTokens >= tenant.subscription.maxTokensPerMonth
+        usage.totalApiCalls >= subscription.maxApiCallsPerMonth ||
+        usage.totalTokens >= subscription.maxTokensPerMonth
       ) {
-        throw new TooManyRequestError(
+        throw new TooManyRequestsError(
           "The tenant has exceeded the monthly plan limit!",
         );
       }
@@ -145,8 +129,8 @@ export class BillingService {
 
       if (
         usage.totalApiCalls + aiCompletion.apiCalls >
-          tenant.subscription.maxApiCallsPerMonth ||
-        usage.totalTokens + eventTokens > tenant.subscription.maxTokensPerMonth
+          subscription.maxApiCallsPerMonth ||
+        usage.totalTokens + eventTokens > subscription.maxTokensPerMonth
       ) {
         throw new PaymentRequiredError(
           "Request exceeds remaining monthly quota. Upgrade to PRO!",

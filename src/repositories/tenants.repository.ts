@@ -3,6 +3,11 @@ import { Tenant } from "../types/billing.js";
 import { pool } from "../db/pool.js";
 import { Pool, PoolClient } from "pg";
 import { PlanCode } from "../types/billing.js";
+import {
+  LockedSubscriptionQuota,
+  LockedSubscriptionRow,
+} from "../types/billing.js";
+import { mapToSafeInteger } from "../utils/mapToSafeInteger.js";
 
 function mapRowToTenantWithSubscription(row: any): TenantWithSubscription {
   return {
@@ -252,5 +257,39 @@ export class TenantRepository {
     } finally {
       client.release();
     }
+  }
+
+  async findSubscriptionForUpdate(
+    tenantId: number,
+    client: PoolClient,
+  ): Promise<LockedSubscriptionQuota | undefined> {
+    const result = await client.query<LockedSubscriptionRow>(
+      `SELECT
+       s.current_period_start,
+       s.current_period_end,
+       p.max_tokens_per_month,
+       p.max_api_calls_per_month
+     FROM subscriptions s
+     JOIN plans p ON p.id = s.plan_id
+     WHERE s.tenant_id = $1
+     FOR UPDATE OF s;`,
+      [tenantId],
+    );
+
+    const row = result.rows[0];
+    if (!row) return undefined;
+
+    return {
+      currentPeriodStart: row.current_period_start,
+      currentPeriodEnd: row.current_period_end,
+      maxTokensPerMonth: mapToSafeInteger(
+        row.max_tokens_per_month,
+        "max_tokens_per_month",
+      ),
+      maxApiCallsPerMonth: mapToSafeInteger(
+        row.max_api_calls_per_month,
+        "max_api_calls_per_month",
+      ),
+    };
   }
 }

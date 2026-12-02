@@ -70,3 +70,16 @@ export interface CreateUsageEventInput {
   responsePayload: Record<string, unknown>;
   promptHash: string;
 }
+export interface LockedSubscriptionQuota {
+  currentPeriodStart: Date;
+  currentPeriodEnd: Date;
+  maxTokensPerMonth: number;
+  maxApiCallsPerMonth: number;
+}
+
+export interface LockedSubscriptionRow {
+  current_period_start: Date;
+  current_period_end: Date;
+  max_tokens_per_month: string | number;
+  max_api_calls_per_month: string | number;
+}
