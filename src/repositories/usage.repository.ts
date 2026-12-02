@@ -1,5 +1,5 @@
-import { date } from "zod";
 import { pool } from "../db/pool.js";
+import type { Pool, PoolClient } from "pg";
 import {
   UsageEvent,
   PeriodUsageSummary,
@@ -38,21 +38,22 @@ function mapRowsToPeriodUsageSummary(row: any): PeriodUsageSummary {
 export class UsageRepository {
   async findByIdempotencyKey(
     idempotencyKey: string,
+    db: Pool | PoolClient = pool,
   ): Promise<UsageEvent | undefined> {
-    const eventRes = await pool.query(
+    const eventRes = await db.query(
       `SELECT * FROM usage_events WHERE idempotency_key = $1`,
       [idempotencyKey],
     );
     if (eventRes.rows.length === 0) return undefined;
-    const event = eventRes.rows[0];
-    return event;
+    return mapRowsToUsageEvent(eventRes.rows[0]);
   }
   async getPeriodUsageSummary(
     tenantId: number,
     periodStart: Date,
     periodEnd: Date,
+    db: Pool | PoolClient = pool,
   ): Promise<PeriodUsageSummary> {
-    const usageRes = await pool.query(
+    const usageRes = await db.query(
       `SELECT 
       COALESCE(SUM(api_calls), 0) AS total_api_calls,
       COALESCE(SUM(input_tokens), 0) AS total_input_tokens,
@@ -71,8 +72,32 @@ export class UsageRepository {
     const usage = mapRowsToPeriodUsageSummary(usageRes.rows[0]);
     return usage;
   }
-  async createEvent(data: CreateUsageEventInput): Promise<UsageEvent> {
+  async findByTenantId(tenantId: number): Promise<UsageEvent[]> {
     const result = await pool.query(
+      `SELECT * FROM usage_events WHERE tenant_id = $1 ORDER BY recorded_at ASC`,
+      [tenantId],
+    );
+    return result.rows.map(mapRowsToUsageEvent);
+  }
+  async findByPromptHash(
+    tenantId: number,
+    promptHash: string,
+    db: Pool | PoolClient = pool,
+  ): Promise<boolean> {
+    const result = await db.query(
+      `SELECT 1 FROM usage_events WHERE tenant_id = $1 AND prompt_hash = $2 LIMIT 1`,
+      [tenantId, promptHash],
+    );
+    if (result.rows.length === 0) return false;
+    return true;
+  }
+
+  // nova metoda createUsageEvent sa zakljucavanjem
+  async createUsageEvent(
+    data: CreateUsageEventInput,
+    client: PoolClient,
+  ): Promise<UsageEvent> {
+    const result = await client.query(
       `
         INSERT INTO usage_events (tenant_id, idempotency_key, endpoint, api_calls, input_tokens, cached_input_tokens, reasoning_tokens, output_tokens, total_tokens, cost_micro_cents, response_payload,prompt_hash)
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) 
@@ -96,30 +121,14 @@ export class UsageRepository {
     if (result.rows.length === 0) {
       const existingEvent = await this.findByIdempotencyKey(
         data.idempotencyKey,
+        client,
       );
       if (!existingEvent) {
         throw new Error("Usage event was not found after idempotency conflict");
       }
       return existingEvent;
     }
+
     return mapRowsToUsageEvent(result.rows[0]);
-  }
-  async findByTenantId(tenantId: number): Promise<UsageEvent[]> {
-    const result = await pool.query(
-      `SELECT * FROM usage_events WHERE tenant_id = $1 ORDER BY recorded_at ASC`,
-      [tenantId],
-    );
-    return result.rows.map(mapRowsToUsageEvent);
-  }
-  async findByPromptHash(
-    tenantId: number,
-    promptHash: string,
-  ): Promise<boolean> {
-    const result = await pool.query(
-      `SELECT * FROM usage_events WHERE tenant_id = $1 AND prompt_hash = $2`,
-      [tenantId, promptHash],
-    );
-    if (result.rows.length === 0) return false;
-    return true;
   }
 }

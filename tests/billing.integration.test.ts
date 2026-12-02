@@ -206,4 +206,68 @@ describe("Usage Metering & Billing Engine - Integration & Pricing Tests", () => 
     expect(usageRes.body.totalTokens).toBe(1050);
     expect(usageRes.body.totalCostMicroCents).toBe(6600);
   });
+
+  it("serializes concurrent usage requests near the monthly token limit", async () => {
+    const tenantRes = await request(app)
+      .post("/api/tenants")
+      .send({
+        name: "Concurrency Test",
+        email: `concurrency-${crypto.randomUUID()}@example.com`,
+      });
+
+    expect(tenantRes.status).toBe(201);
+    const concurrencyTenantId = tenantRes.body.id;
+
+    await pool.query(
+      `INSERT INTO usage_events (
+        tenant_id, idempotency_key, endpoint, api_calls,
+        input_tokens, cached_input_tokens, reasoning_tokens,
+        output_tokens, total_tokens, cost_micro_cents,
+        response_payload, prompt_hash
+      )
+      VALUES (
+        $1, $2, 'POST /api/generate', 0,
+        1000, 0, 0, 0, 1000, 0,
+        $3::jsonb, NULL
+      )`,
+      [
+        concurrencyTenantId,
+        crypto.randomUUID(),
+        JSON.stringify({ seededForConcurrencyTest: true }),
+      ],
+    );
+
+    const responses = await Promise.all([
+      request(app)
+        .post("/api/generate")
+        .set("Idempotency-Key", crypto.randomUUID())
+        .send({
+          id: concurrencyTenantId,
+          prompt: "concurrent request alpha",
+        }),
+      request(app)
+        .post("/api/generate")
+        .set("Idempotency-Key", crypto.randomUUID())
+        .send({
+          id: concurrencyTenantId,
+          prompt: "concurrent request beta",
+        }),
+    ]);
+
+    expect(
+      responses.map((response) => response.status).sort((a, b) => a - b),
+    ).toEqual([201, 402]);
+
+    const usageRes = await pool.query(
+      `SELECT
+        COUNT(*)::int AS event_count,
+        SUM(total_tokens)::int AS total_tokens
+      FROM usage_events
+      WHERE tenant_id = $1`,
+      [concurrencyTenantId],
+    );
+
+    expect(usageRes.rows[0].event_count).toBe(2);
+    expect(usageRes.rows[0].total_tokens).toBe(1350);
+  });
 });

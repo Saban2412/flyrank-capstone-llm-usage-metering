@@ -19,6 +19,7 @@ import {
 import { generatePromptHash } from "../utils/promptHash.js";
 import { simulateAiCompletion } from "../utils/llmSimulator.js";
 import { calculateEventCostMicroCents } from "../config/pricing.js";
+import { pool } from "../db/pool.js";
 export class BillingService {
   private plansRepo = new PlansRepository();
   private tenantRepo = new TenantRepository();
@@ -73,74 +74,11 @@ export class BillingService {
     prompt: string,
     idempotencyKey: string,
   ): Promise<UsageEvent> {
-    const foundByKey =
-      await this.usageRepo.findByIdempotencyKey(idempotencyKey);
-    if (foundByKey) return foundByKey;
-
-    const tenant = await this.tenantRepo.findByIdWithSubscription(tenantId);
-    if (!tenant) {
-      throw new NotFoundError(`Tenant with id ${tenantId} is not found!`);
-    }
-
-    const usage = await this.usageRepo.getPeriodUsageSummary(
+    return await this.createUsageEventTransaction(
       tenantId,
-      tenant.subscription.currentPeriodStart,
-      tenant.subscription.currentPeriodEnd,
-    );
-
-    if (
-      usage.totalApiCalls >= tenant.subscription.maxApiCallsPerMonth ||
-      usage.totalTokens >= tenant.subscription.maxTokensPerMonth
-    ) {
-      throw new ToManyRequestError(
-        "The tenant has exceeded the monthly plan limit!",
-      );
-    }
-
-    const hashPrompt = generatePromptHash(prompt);
-    const cacheHit = await this.usageRepo.findByPromptHash(
-      tenantId,
-      hashPrompt,
-    );
-    const aiCompletion = simulateAiCompletion(prompt, cacheHit);
-
-    const eventTokens =
-      aiCompletion.inputTokens +
-      aiCompletion.cachedInputTokens +
-      aiCompletion.reasoningTokens +
-      aiCompletion.outputTokens;
-
-    if (
-      usage.totalApiCalls + aiCompletion.apiCalls >
-        tenant.subscription.maxApiCallsPerMonth ||
-      usage.totalTokens + eventTokens > tenant.subscription.maxTokensPerMonth
-    ) {
-      throw new PaymentRequiredError(
-        "Request exceeds remaining monthly quota. Upgrade to PRO!",
-      );
-    }
-
-    const totalCost = calculateEventCostMicroCents(aiCompletion);
-
-    const data: CreateUsageEventInput = {
-      tenantId,
+      prompt,
       idempotencyKey,
-      endpoint: "POST /api/generate",
-      apiCalls: aiCompletion.apiCalls,
-      inputTokens: aiCompletion.inputTokens,
-      cachedInputTokens: aiCompletion.cachedInputTokens,
-      reasoningTokens: aiCompletion.reasoningTokens,
-      outputTokens: aiCompletion.outputTokens,
-      totalTokens: eventTokens, // Samo tokeni ovog događaja!
-      costMicroCents: totalCost,
-      responsePayload: {
-        model: aiCompletion.model,
-        answer: aiCompletion.answer,
-      },
-      promptHash: hashPrompt,
-    };
-
-    return await this.usageRepo.createEvent(data);
+    );
   }
   async getPeriodUsage(tenantId: number): Promise<PeriodUsageSummary> {
     const tenant: TenantWithSubscription =
@@ -151,5 +89,116 @@ export class BillingService {
       tenant.subscription.currentPeriodEnd,
     );
     return usage;
+  }
+  private async createUsageEventTransaction(
+    tenantId: number,
+    prompt: string,
+    idempotencyKey: string,
+  ): Promise<UsageEvent> {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const subscriptionResult = await client.query(
+        `SELECT
+          s.current_period_start,
+          s.current_period_end,
+          p.max_tokens_per_month,
+          p.max_api_calls_per_month
+          FROM subscriptions s
+          JOIN plans p ON p.id = s.plan_id
+          WHERE s.tenant_id = $1
+          FOR UPDATE OF s;`,
+        [tenantId],
+      );
+      if (subscriptionResult.rows.length === 0) {
+        throw new NotFoundError(`Tenant with id ${tenantId} is not found!`);
+      }
+
+      const existingEvent = await this.usageRepo.findByIdempotencyKey(
+        idempotencyKey,
+        client,
+      );
+      if (existingEvent) {
+        await client.query("COMMIT");
+        return existingEvent;
+      }
+
+      const tenant = await this.tenantRepo.findByIdWithSubscription(
+        tenantId,
+        client,
+      );
+      if (!tenant) {
+        throw new NotFoundError(`Tenant with id ${tenantId} is not found!`);
+      }
+
+      const usage = await this.usageRepo.getPeriodUsageSummary(
+        tenantId,
+        tenant.subscription.currentPeriodStart,
+        tenant.subscription.currentPeriodEnd,
+        client,
+      );
+
+      if (
+        usage.totalApiCalls >= tenant.subscription.maxApiCallsPerMonth ||
+        usage.totalTokens >= tenant.subscription.maxTokensPerMonth
+      ) {
+        throw new ToManyRequestError(
+          "The tenant has exceeded the monthly plan limit!",
+        );
+      }
+
+      const hashPrompt = generatePromptHash(prompt);
+      const cacheHit = await this.usageRepo.findByPromptHash(
+        tenantId,
+        hashPrompt,
+        client,
+      );
+      const aiCompletion = simulateAiCompletion(prompt, cacheHit);
+
+      const eventTokens =
+        aiCompletion.inputTokens +
+        aiCompletion.cachedInputTokens +
+        aiCompletion.reasoningTokens +
+        aiCompletion.outputTokens;
+
+      if (
+        usage.totalApiCalls + aiCompletion.apiCalls >
+          tenant.subscription.maxApiCallsPerMonth ||
+        usage.totalTokens + eventTokens > tenant.subscription.maxTokensPerMonth
+      ) {
+        throw new PaymentRequiredError(
+          "Request exceeds remaining monthly quota. Upgrade to PRO!",
+        );
+      }
+
+      const totalCost = calculateEventCostMicroCents(aiCompletion);
+
+      const data: CreateUsageEventInput = {
+        tenantId,
+        idempotencyKey,
+        endpoint: "POST /api/generate",
+        apiCalls: aiCompletion.apiCalls,
+        inputTokens: aiCompletion.inputTokens,
+        cachedInputTokens: aiCompletion.cachedInputTokens,
+        reasoningTokens: aiCompletion.reasoningTokens,
+        outputTokens: aiCompletion.outputTokens,
+        totalTokens: eventTokens, // Samo tokeni ovog događaja!
+        costMicroCents: totalCost,
+        responsePayload: {
+          model: aiCompletion.model,
+          answer: aiCompletion.answer,
+        },
+        promptHash: hashPrompt,
+      };
+
+      const result = await this.usageRepo.createUsageEvent(data, client);
+      await client.query("COMMIT");
+      return result;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 }

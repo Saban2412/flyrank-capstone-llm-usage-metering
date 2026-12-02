@@ -1,6 +1,7 @@
 import { TenantWithSubscription } from "../types/billing.js";
 import { Tenant } from "../types/billing.js";
 import { pool } from "../db/pool.js";
+import { Pool, PoolClient } from "pg";
 import { PlanCode } from "../types/billing.js";
 
 function mapRowToTenantWithSubscription(row: any): TenantWithSubscription {
@@ -51,10 +52,9 @@ export class TenantRepository {
   }
   async findByIdWithSubscription(
     id: number,
+    db: Pool | PoolClient = pool,
   ): Promise<TenantWithSubscription | undefined> {
-    const tenant = await this.findById(id);
-    if (!tenant) return undefined;
-    const TenantWithSubscription = await pool.query(
+    const tenantWithSubscription = await db.query(
       `
         SELECT
             t.id,
@@ -74,9 +74,10 @@ export class TenantRepository {
             JOIN plans p ON p.id = s.plan_id
             WHERE t.id = $1;
         `,
-      [tenant.id],
+      [id],
     );
-    return mapRowToTenantWithSubscription(TenantWithSubscription.rows[0]);
+    if (tenantWithSubscription.rows.length === 0) return undefined;
+    return mapRowToTenantWithSubscription(tenantWithSubscription.rows[0]);
   }
   async createWithSubscription(data: {
     name: string;
