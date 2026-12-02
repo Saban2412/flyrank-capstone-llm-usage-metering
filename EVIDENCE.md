@@ -13,8 +13,9 @@ Every requirement from Section 6 of the Capstone Brief is verified below with di
 **Proof (Vitest Integration Test #3):**
 
 - Test output: `✓ 3. Enforces idempotency (retrying with the same key returns the cached event without double-charging) 42ms`
-- Mechanism: `usage_events.idempotency_key` has a `UNIQUE` database constraint. Before running the AI simulator or billing logic, `BillingService.createUsageEvent` queries `findByIdempotencyKey(idempotencyKey)` and returns the original persisted event if found.
+- Mechanism: `usage_events` enforces `UNIQUE (tenant_id, idempotency_key)`. Inside the quota transaction, `BillingService.createUsageEvent` looks up the key for that tenant and compares the stored prompt hash with the retry. A matching request returns the original event; a different prompt returns `409 Conflict`. Migrations 007 and 008 replace the former global uniqueness constraint with tenant-scoped uniqueness.
 - Database verification: `SELECT COUNT(*) FROM usage_events WHERE tenant_id = $1` after two identical requests with the same `Idempotency-Key` returns `2` (1 from Test #2 + 1 from Test #3), confirming zero duplicate rows.
+- Additional integration tests verify that reusing a key with a different prompt is rejected and that two tenants can independently use the same key.
 
 ---
 
@@ -77,13 +78,13 @@ Every requirement from Section 6 of the Capstone Brief is verified below with di
 
 ## DATA MODEL, TESTS & DOCUMENTATION
 
-### [x] Database includes tenants, plans, subscriptions, and usage events; customer data isolated per tenant.
+### [x] Usage and idempotency queries are scoped by tenant ID; authentication/authorization is not implemented yet.
 
-### [x] Tests cover: duplicate usage prevention, quota boundary cases, cost calculations, invalid-webhook rejection, duplicate-webhook handling.
+### [x] Tests cover: same-tenant idempotency, payload mismatch, cross-tenant key reuse, quota boundary cases, cost calculations, and webhook handling.
 
 ### [x] README + architecture diagram + setup instructions; submission-pack files present.
 
 **Proof (Full Test Suite Run):**
 
 - `Test Files  1 passed (1)`
-- `Tests  10 passed (10)`
+- `Tests  12 passed (12)`

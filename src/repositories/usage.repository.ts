@@ -34,6 +34,7 @@ function mapRowsToUsageEvent(row: any): UsageEvent {
     ),
     responsePayload: row.response_payload,
     recordedAt: row.recorded_at,
+    promptHash: row.prompt_hash,
   };
 }
 function mapRowsToPeriodUsageSummary(row: any): PeriodUsageSummary {
@@ -52,13 +53,14 @@ function mapRowsToPeriodUsageSummary(row: any): PeriodUsageSummary {
 }
 
 export class UsageRepository {
-  async findByIdempotencyKey(
+  async findByTenantAndIdempotencyKey(
     idempotencyKey: string,
+    tenantId: number,
     db: Pool | PoolClient = pool,
   ): Promise<UsageEvent | undefined> {
     const eventRes = await db.query(
-      `SELECT * FROM usage_events WHERE idempotency_key = $1`,
-      [idempotencyKey],
+      `SELECT * FROM usage_events WHERE idempotency_key = $1 AND tenant_id = $2`,
+      [idempotencyKey, tenantId],
     );
     if (eventRes.rows.length === 0) return undefined;
     return mapRowsToUsageEvent(eventRes.rows[0]);
@@ -117,7 +119,7 @@ export class UsageRepository {
       `
         INSERT INTO usage_events (tenant_id, idempotency_key, endpoint, api_calls, input_tokens, cached_input_tokens, reasoning_tokens, output_tokens, total_tokens, cost_micro_dollars, response_payload,prompt_hash)
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) 
-        ON CONFLICT (idempotency_key) DO NOTHING 
+        ON CONFLICT (tenant_id, idempotency_key) DO NOTHING
         RETURNING *`,
       [
         data.tenantId,
@@ -135,8 +137,9 @@ export class UsageRepository {
       ],
     );
     if (result.rows.length === 0) {
-      const existingEvent = await this.findByIdempotencyKey(
+      const existingEvent = await this.findByTenantAndIdempotencyKey(
         data.idempotencyKey,
+        data.tenantId,
         client,
       );
       if (!existingEvent) {

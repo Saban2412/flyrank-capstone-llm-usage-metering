@@ -283,4 +283,87 @@ describe("Usage Metering & Billing Engine - Integration & Pricing Tests", () => 
     expect(usageRes.rows[0].event_count).toBe(2);
     expect(usageRes.rows[0].total_tokens).toBe(1350);
   });
+
+  it("rejects reusing a tenant's idempotency key with a different prompt", async () => {
+    const tenantRes = await request(app)
+      .post("/api/tenants")
+      .send({
+        name: "Idempotency Payload Test",
+        email: `idempotency-payload-${crypto.randomUUID()}@example.com`,
+      });
+    expect(tenantRes.status).toBe(201);
+
+    const testTenantId = tenantRes.body.id;
+    const idempotencyKey = crypto.randomUUID();
+
+    const first = await request(app)
+      .post("/api/generate")
+      .set("Idempotency-Key", idempotencyKey)
+      .send({ id: testTenantId, prompt: "original prompt" });
+    const retry = await request(app)
+      .post("/api/generate")
+      .set("Idempotency-Key", idempotencyKey)
+      .send({ id: testTenantId, prompt: "different prompt" });
+
+    expect(first.status).toBe(201);
+    expect(retry.status).toBe(409);
+
+    const countRes = await pool.query(
+      `SELECT COUNT(*)::int AS count
+       FROM usage_events
+       WHERE tenant_id = $1 AND idempotency_key = $2`,
+      [testTenantId, idempotencyKey],
+    );
+    expect(countRes.rows[0].count).toBe(1);
+  });
+
+  it("allows the same idempotency key to be used independently by different tenants", async () => {
+    const firstTenantRes = await request(app)
+      .post("/api/tenants")
+      .send({
+        name: "First Idempotency Tenant",
+        email: `idempotency-first-${crypto.randomUUID()}@example.com`,
+      });
+    const secondTenantRes = await request(app)
+      .post("/api/tenants")
+      .send({
+        name: "Second Idempotency Tenant",
+        email: `idempotency-second-${crypto.randomUUID()}@example.com`,
+      });
+
+    expect(firstTenantRes.status).toBe(201);
+    expect(secondTenantRes.status).toBe(201);
+
+    const firstTenantId = firstTenantRes.body.id;
+    const secondTenantId = secondTenantRes.body.id;
+    const idempotencyKey = crypto.randomUUID();
+
+    const [first, second] = await Promise.all([
+      request(app)
+        .post("/api/generate")
+        .set("Idempotency-Key", idempotencyKey)
+        .send({ id: firstTenantId, prompt: "first tenant prompt" }),
+      request(app)
+        .post("/api/generate")
+        .set("Idempotency-Key", idempotencyKey)
+        .send({ id: secondTenantId, prompt: "second tenant prompt" }),
+    ]);
+
+    expect(first.status).toBe(201);
+    expect(second.status).toBe(201);
+    expect(first.body.tenantId).toBe(firstTenantId);
+    expect(second.body.tenantId).toBe(secondTenantId);
+    expect(first.body.id).not.toBe(second.body.id);
+
+    const eventsRes = await pool.query(
+      `SELECT tenant_id
+       FROM usage_events
+       WHERE idempotency_key = $1
+       ORDER BY tenant_id`,
+      [idempotencyKey],
+    );
+    expect(eventsRes.rows.map((row) => row.tenant_id)).toEqual(
+      [firstTenantId, secondTenantId].sort((a: number, b: number) => a - b),
+    );
+  });
 });

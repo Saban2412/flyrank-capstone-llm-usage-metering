@@ -45,6 +45,7 @@ export interface UsageEvent {
   costMicroDollars: number;
   responsePayload: Record<string, unknown>;
   recordedAt: Date;
+  promptHash: string;
 }
 export interface PeriodUsageSummary {
   totalApiCalls: number;

@@ -3,6 +3,7 @@ import {
   NotFoundError,
   ToManyRequestError,
   PaymentRequiredError,
+  ConflictError,
 } from "../errors/app-error.js";
 import { PlansRepository } from "../repositories/plans.repository.js";
 import { TenantRepository } from "../repositories/tenants.repository.js";
@@ -114,11 +115,18 @@ export class BillingService {
         throw new NotFoundError(`Tenant with id ${tenantId} is not found!`);
       }
 
-      const existingEvent = await this.usageRepo.findByIdempotencyKey(
+      const hashPrompt = generatePromptHash(prompt);
+      const existingEvent = await this.usageRepo.findByTenantAndIdempotencyKey(
         idempotencyKey,
+        tenantId,
         client,
       );
       if (existingEvent) {
+        if (existingEvent.promptHash !== hashPrompt) {
+          throw new ConflictError(
+            "Idempotency key conflict: payload does not match the original request.",
+          );
+        }
         await client.query("COMMIT");
         return existingEvent;
       }
@@ -146,14 +154,12 @@ export class BillingService {
           "The tenant has exceeded the monthly plan limit!",
         );
       }
-
-      const hashPrompt = generatePromptHash(prompt);
-      const cacheHit = await this.usageRepo.findByPromptHash(
+      const isCacheHit = await this.usageRepo.findByPromptHash(
         tenantId,
         hashPrompt,
         client,
       );
-      const aiCompletion = simulateAiCompletion(prompt, cacheHit);
+      const aiCompletion = simulateAiCompletion(prompt, isCacheHit);
 
       const eventTokens =
         aiCompletion.inputTokens +

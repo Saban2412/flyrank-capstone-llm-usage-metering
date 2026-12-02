@@ -34,3 +34,9 @@ export class PaymentRequiredError extends AppError {
     super(message, 402);
   }
 }
+
+export class ConflictError extends AppError {
+  constructor(message = "Conflict detected.") {
+    super(message, 409);
+  }
+}

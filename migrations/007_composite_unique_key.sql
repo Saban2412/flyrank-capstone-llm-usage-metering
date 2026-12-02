@@ -1,0 +1,3 @@
+ALTER TABLE usage_events
+ADD CONSTRAINT usage_events_tenant_id_idempotency_key_key
+UNIQUE (tenant_id, idempotency_key);
