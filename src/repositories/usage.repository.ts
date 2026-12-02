@@ -6,6 +6,16 @@ import {
   CreateUsageEventInput,
 } from "../types/billing.js";
 
+function mapToSafeInteger(value: number | string, field: string): number {
+  const amount = Number(value);
+  if (!Number.isSafeInteger(amount)) {
+    throw new RangeError(
+      `Database value for ${field} exceeds JavaScript's safe integer range.`,
+    );
+  }
+  return amount;
+}
+
 function mapRowsToUsageEvent(row: any): UsageEvent {
   return {
     id: Number(row.id),
@@ -18,7 +28,10 @@ function mapRowsToUsageEvent(row: any): UsageEvent {
     reasoningTokens: Number(row.reasoning_tokens),
     outputTokens: Number(row.output_tokens),
     totalTokens: Number(row.total_tokens),
-    costMicroCents: Number(row.cost_micro_cents),
+    costMicroDollars: mapToSafeInteger(
+      row.cost_micro_dollars,
+      "cost_micro_dollars",
+    ),
     responsePayload: row.response_payload,
     recordedAt: row.recorded_at,
   };
@@ -31,7 +44,10 @@ function mapRowsToPeriodUsageSummary(row: any): PeriodUsageSummary {
     totalReasoningTokens: Number(row.total_reasoning_tokens),
     totalOutputTokens: Number(row.total_output_tokens),
     totalTokens: Number(row.total_tokens),
-    totalCostMicroCents: Number(row.total_cost_micro_cents),
+    totalCostMicroDollars: mapToSafeInteger(
+      row.total_cost_micro_dollars,
+      "total_cost_micro_dollars",
+    ),
   };
 }
 
@@ -61,7 +77,7 @@ export class UsageRepository {
       COALESCE(SUM(reasoning_tokens), 0) AS total_reasoning_tokens,
       COALESCE(SUM(output_tokens), 0) AS total_output_tokens,
       COALESCE(SUM(total_tokens), 0) AS total_tokens,
-      COALESCE(SUM(cost_micro_cents), 0) AS total_cost_micro_cents
+      COALESCE(SUM(cost_micro_dollars), 0) AS total_cost_micro_dollars
    FROM usage_events
    WHERE tenant_id = $1
      AND recorded_at >= $2
@@ -99,7 +115,7 @@ export class UsageRepository {
   ): Promise<UsageEvent> {
     const result = await client.query(
       `
-        INSERT INTO usage_events (tenant_id, idempotency_key, endpoint, api_calls, input_tokens, cached_input_tokens, reasoning_tokens, output_tokens, total_tokens, cost_micro_cents, response_payload,prompt_hash)
+        INSERT INTO usage_events (tenant_id, idempotency_key, endpoint, api_calls, input_tokens, cached_input_tokens, reasoning_tokens, output_tokens, total_tokens, cost_micro_dollars, response_payload,prompt_hash)
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) 
         ON CONFLICT (idempotency_key) DO NOTHING 
         RETURNING *`,
@@ -113,7 +129,7 @@ export class UsageRepository {
         data.reasoningTokens,
         data.outputTokens,
         data.totalTokens,
-        data.costMicroCents,
+        data.costMicroDollars,
         data.responsePayload,
         data.promptHash,
       ],

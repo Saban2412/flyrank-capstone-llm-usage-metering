@@ -42,7 +42,7 @@ export interface UsageEvent {
   reasoningTokens: number;
   outputTokens: number;
   totalTokens: number;
-  costMicroCents: number;
+  costMicroDollars: number;
   responsePayload: Record<string, unknown>;
   recordedAt: Date;
 }
@@ -53,7 +53,7 @@ export interface PeriodUsageSummary {
   totalReasoningTokens: number;
   totalOutputTokens: number;
   totalTokens: number;
-  totalCostMicroCents: number;
+  totalCostMicroDollars: number;
 }
 export interface CreateUsageEventInput {
   tenantId: number;
@@ -65,7 +65,7 @@ export interface CreateUsageEventInput {
   reasoningTokens: number;
   outputTokens: number;
   totalTokens: number;
-  costMicroCents: number;
+  costMicroDollars: number;
   responsePayload: Record<string, unknown>;
   promptHash: string;
 }

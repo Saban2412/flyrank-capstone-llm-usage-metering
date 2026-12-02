@@ -2,7 +2,7 @@
 
 A production-grade, multi-tenant SaaS Usage Metering, Quota Enforcement, and Subscription Billing Engine built with **TypeScript**, **Node.js**, **Express**, **PostgreSQL**, and **Stripe (Sandbox/Test Mode)**.
 
-Designed around financial correctness: guaranteed no-double-counting under network retries, exact boundary quota enforcement (`402` / `429`), integer micro-cent money math, semantic prompt caching, and HMAC-SHA256 verified Stripe webhooks.
+Designed around financial correctness: guaranteed no-double-counting under network retries, exact boundary quota enforcement (`402` / `429`), integer micro-dollar money math, semantic prompt caching, and HMAC-SHA256 verified Stripe webhooks.
 
 ---
 
@@ -22,7 +22,7 @@ can be verified.
      |                                                     |       |       |
      |  1. Deduplicate by Idempotency-Key -----------------+       |       |
      |  2. Check Quota Gate (429 / 402) ---------------------------+       |
-     |  3. Check SHA-256 Prompt Cache & Compute Micro-Cents -------+       |
+     |  3. Check SHA-256 Prompt Cache & Compute Micro-Dollars -----+       |
      |                                                             v       |
      |                                                   +-------------------+
      |                                                   |    PostgreSQL     |
@@ -44,7 +44,7 @@ can be verified.
 - `src/routes/` & `src/controllers/`: HTTP boundary, Zod input validation, raw buffer handling for Stripe signatures.
 - `src/services/`: Business logic — idempotency gates, quota enforcement, LLM token simulation, Stripe Checkout & webhook handling.
 - `src/repositories/`: Parameterized SQL queries, transactions, and database row mapping.
-- `src/config/`: Pinned pricing constants in micro-cents (`1 USD = 1,000,000 micro-cents`) and environment validation.
+- `src/config/`: Pinned pricing constants in micro-dollars (`1 USD = 1,000,000 micro-dollars`) and environment validation.
 - `migrations/`: Sequential SQL schema and seed migrations tracked via `schema_migrations`.
 - `tests/`: Automated Vitest + Supertest integration and pricing test suite.
 
@@ -89,20 +89,20 @@ npm test
 | `get_tenants`                          | `GET`  | `/api/tenants`           | Lists tenants.                                                                                              |
 | `get_tenant_with_subscription_details` | `GET`  | `/api/tenants/:id`       | Gets a tenant and its subscription details.                                                                 |
 | `meter_generate`                       | `POST` | `/api/generate`          | Records a billable generation request. Requires an `Idempotency-Key` UUID header and `{ id, prompt }` body. |
-| `usage_rollup`                         | `GET`  | `/api/tenants/:id/usage` | Returns the current period usage rollup, including API calls, tokens, and cost in micro-cents.              |
+| `usage_rollup`                         | `GET`  | `/api/tenants/:id/usage` | Returns the current period usage rollup, including API calls, tokens, and cost in micro-dollars.            |
 | `get_plans`                            | `GET`  | `/api/plans`             | Lists available subscription plans.                                                                         |
 | `stripe_checkout`                      | `POST` | `/api/billing/checkout`  | Creates a Stripe Checkout session; request body includes `tenantId`.                                        |
 | `stripe_webhook`                       | `POST` | `/api/webhooks/stripe`   | Verifies and processes Stripe webhook events using the `stripe-signature` header.                           |
 
-### AI Token Pricing Rules (Pinned Micro-Cents)
+### AI Token Pricing Rules (Pinned Micro-Dollars)
 
-All monetary values are stored as `BIGINT` micro-cents (`$1.00 = 1,000,000 micro-cents`) to eliminate IEEE 754 floating-point drift:
+Monetary values are stored as integer `BIGINT` micro-dollars (`$1.00 = 1,000,000 micro-dollars`). Pricing calculations use integer arithmetic and validate results with `Number.isSafeInteger`, avoiding fractional floating-point drift while values remain within JavaScript's safe-integer range. PostgreSQL stores `BIGINT` exactly; JavaScript `number` has a smaller safe range, which the application checks.
 
-- **Base API Call:** `100` micro-cents / call
-- **Fresh Input Tokens:** `2` micro-cents / token
-- **Cached Input Tokens:** `1` micro-cent / token (50% discount via per-tenant SHA-256 prompt cache)
-- **Output Tokens:** `6` micro-cents / token
-- **Reasoning Tokens:** `8` micro-cents / token
+- **Base API Call:** `100` micro-dollars / call
+- **Fresh Input Tokens:** `2` micro-dollars / token
+- **Cached Input Tokens:** `1` micro-dollar / token (50% discount via per-tenant SHA-256 prompt cache)
+- **Output Tokens:** `6` micro-dollars / token
+- **Reasoning Tokens:** `8` micro-dollars / token
 
 ---
 
@@ -166,7 +166,7 @@ curl -X POST http://localhost:3000/api/generate \
     "reasoningTokens": 0,
     "outputTokens": 250,
     "totalTokens": 350,
-    "costMicroCents": 1800,
+    "costMicroDollars": 1800,
     "responsePayload": {
         "model": "sim-standard-v1",
         "answer": "[STANDARD RESPONSE] this is a standard LLM answer."
@@ -257,8 +257,8 @@ The system was verified against an automated Vitest + Supertest integration suit
 | :---------------------------------------- | :------------------------------------------------------------------------------ | :---------------------------- |
 | Network Retry / Duplicate Idempotency-Key | Returns cached response without double-charging or incrementing usage           | Pass (100% deduplicated)      |
 | Exact Quota Boundary (FREE -> PRO limits) | Allows requests up to exact limit; blocks next request with 402 / 429           | Pass (0 boundary leaks)       |
-| Integer Micro-Cent Pricing Math           | Exact BIGINT calculation across fresh, cached (50% off), and reasoning tokens   | Pass (0 floating-point drift) |
-| SHA-256 Prompt Cache Hit                  | Identical tenant prompt hits cache and bills input tokens at 1 micro-cent/token | Pass                          |
+| Integer Micro-Dollar Pricing Math         | Exact integer calculation across fresh, cached (50% off), and reasoning tokens | Pass (safe-integer checked)   |
+| SHA-256 Prompt Cache Hit                  | Identical tenant prompt hits cache and bills input tokens at 1 micro-dollar/token | Pass                        |
 | Stripe Webhook Signature Verification     | Rejects tampered payloads; upgrades tenant plan atomically on valid HMAC-SHA256 | Pass                          |
 
 ---
@@ -273,4 +273,4 @@ The system was verified against an automated Vitest + Supertest integration suit
 
 ## AI Transparency Note
 
-This project was built in collaboration with Claude and Gemini AI for architectural brainstorming, TypeScript/Express boilerplate scaffolding, SQL migration drafting, and Vitest edge-case generation. All financial business rules, integer micro-cent calculations, idempotency database constraints, and Stripe HMAC-SHA256 webhook verification paths were manually reviewed, tested, and verified by me.
+This project was built in collaboration with Claude and Gemini AI for architectural brainstorming, TypeScript/Express boilerplate scaffolding, SQL migration drafting, and Vitest edge-case generation. All financial business rules, integer micro-dollar calculations, idempotency database constraints, and Stripe HMAC-SHA256 webhook verification paths were manually reviewed, tested, and verified by me.

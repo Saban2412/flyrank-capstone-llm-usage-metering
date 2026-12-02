@@ -5,7 +5,10 @@ import Stripe from "stripe";
 import app from "../src/app.js";
 import { pool } from "../src/db/pool.js";
 import { env } from "../src/config/env.js";
-import { calculateEventCostMicroCents } from "../src/config/pricing.js";
+import {
+  calculateEventCostMicroDollars,
+  microDollarsToUsd,
+} from "../src/config/pricing.js";
 
 describe("Usage Metering & Billing Engine - Integration & Pricing Tests", () => {
   let tenantId: number;
@@ -36,7 +39,7 @@ describe("Usage Metering & Billing Engine - Integration & Pricing Tests", () => 
     tenantId = res.body.id;
   });
 
-  it("2. Executes a standard AI request and calculates micro-cent costs accurately", async () => {
+  it("2. Executes a standard AI request and calculates micro-dollar costs accurately", async () => {
     const res = await request(app)
       .post("/api/generate")
       .set("Idempotency-Key", crypto.randomUUID())
@@ -47,7 +50,7 @@ describe("Usage Metering & Billing Engine - Integration & Pricing Tests", () => 
 
     expect(res.status).toBe(201);
     expect(res.body.totalTokens).toBe(350);
-    expect(res.body.costMicroCents).toBe(1800);
+    expect(res.body.costMicroDollars).toBe(1800);
   });
 
   it("3. Enforces idempotency (retrying with the same key returns the cached event without double-charging)", async () => {
@@ -86,7 +89,7 @@ describe("Usage Metering & Billing Engine - Integration & Pricing Tests", () => 
     expect(res.body.responsePayload.model).toBe("sim-cache-v1");
     expect(res.body.cachedInputTokens).toBe(100);
     expect(res.body.totalTokens).toBe(300);
-    expect(res.body.costMicroCents).toBe(1320);
+    expect(res.body.costMicroDollars).toBe(1320);
   });
 
   it("5. Triggers Quota Gate (402 Payment Required) when a request would exceed remaining monthly quota", async () => {
@@ -172,22 +175,22 @@ describe("Usage Metering & Billing Engine - Integration & Pricing Tests", () => 
   });
 
   it("9. Verifies pinned AI token pricing math and monthly usage rollup endpoint", async () => {
-    // Pinned unit checks (micro-cents)
-    const standardCost = calculateEventCostMicroCents({
+    // Pinned unit checks (micro-dollars)
+    const standardCost = calculateEventCostMicroDollars({
       apiCalls: 1,
       inputTokens: 100,
       cachedInputTokens: 0,
       reasoningTokens: 0,
       outputTokens: 250,
     });
-    const cachedCost = calculateEventCostMicroCents({
+    const cachedCost = calculateEventCostMicroDollars({
       apiCalls: 1,
       inputTokens: 20,
       cachedInputTokens: 100,
       reasoningTokens: 0,
       outputTokens: 180,
     });
-    const reasoningCost = calculateEventCostMicroCents({
+    const reasoningCost = calculateEventCostMicroDollars({
       apiCalls: 1,
       inputTokens: 150,
       cachedInputTokens: 0,
@@ -199,12 +202,22 @@ describe("Usage Metering & Billing Engine - Integration & Pricing Tests", () => 
     expect(cachedCost).toBe(1320);
     expect(reasoningCost).toBe(6600);
 
-    // Events: 1800 + 1800 + 1320 + 6600 = 11,520 micro-cents | Tokens: 350 + 350 + 300 + 1050 = 2,050
+    // Events: 1800 + 1800 + 1320 + 6600 = 11,520 micro-dollars | Tokens: 350 + 350 + 300 + 1050 = 2,050
     const usageRes = await request(app).get(`/api/tenants/${tenantId}/usage`);
     expect(usageRes.status).toBe(200);
     expect(usageRes.body.totalApiCalls).toBe(1);
     expect(usageRes.body.totalTokens).toBe(1050);
-    expect(usageRes.body.totalCostMicroCents).toBe(6600);
+    expect(usageRes.body.totalCostMicroDollars).toBe(6600);
+    expect(microDollarsToUsd(1800)).toBe(0.0018);
+    expect(() =>
+      calculateEventCostMicroDollars({
+        apiCalls: 0,
+        inputTokens: Number.MAX_SAFE_INTEGER,
+        cachedInputTokens: 0,
+        reasoningTokens: 0,
+        outputTokens: 0,
+      }),
+    ).toThrow(RangeError);
   });
 
   it("serializes concurrent usage requests near the monthly token limit", async () => {
@@ -222,7 +235,7 @@ describe("Usage Metering & Billing Engine - Integration & Pricing Tests", () => 
       `INSERT INTO usage_events (
         tenant_id, idempotency_key, endpoint, api_calls,
         input_tokens, cached_input_tokens, reasoning_tokens,
-        output_tokens, total_tokens, cost_micro_cents,
+        output_tokens, total_tokens, cost_micro_dollars,
         response_payload, prompt_hash
       )
       VALUES (

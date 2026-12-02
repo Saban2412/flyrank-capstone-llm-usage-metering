@@ -44,13 +44,14 @@ Every requirement from Section 6 of the Capstone Brief is verified below with di
 **Proof (Vitest Integration Tests #2, #4, and #9):**
 
 - Test outputs:
-  - `✓ 2. Executes a standard AI request and calculates micro-cent costs accurately 47ms`
+  - `✓ 2. Executes a standard AI request and calculates micro-dollar costs accurately`
   - `✓ 4. Detects a Prompt Cache Hit for an identical prompt and bills discounted cached tokens 34ms`
   - `✓ 9. Verifies pinned AI token pricing math and monthly usage rollup endpoint 40ms`
-- Pinned Math Verified:
-  - Standard request (`100` input, `250` output, `1` call) = `1,800` micro-cents.
-  - Cached prompt hit (`20` input, `100` cached input, `180` output, `1` call) = `1,320` micro-cents.
-  - Reasoning request (`150` input, `400` reasoning, `500` output, `1` call) = `6,600` micro-cents.
+- Pinned Math Verified (micro-dollars; `$1 = 1,000,000`):
+  - Standard request (`100` input, `250` output, `1` call) = `1,800` micro-dollars (`$0.0018`).
+  - Cached prompt hit (`20` input, `100` cached input, `180` output, `1` call) = `1,320` micro-dollars (`$0.00132`).
+  - Reasoning request (`150` input, `400` reasoning, `500` output, `1` call) = `6,600` micro-dollars (`$0.0066`).
+  - Pricing rejects calculated results outside JavaScript's safe-integer range using `Number.isSafeInteger`.
   - `GET /api/tenants/:id/usage` aggregates `COALESCE(SUM(...), 0)` within `[current_period_start, current_period_end)`.
 
 ---
@@ -85,4 +86,4 @@ Every requirement from Section 6 of the Capstone Brief is verified below with di
 **Proof (Full Test Suite Run):**
 
 - `Test Files  1 passed (1)`
-- `Tests  9 passed (9)`
+- `Tests  10 passed (10)`

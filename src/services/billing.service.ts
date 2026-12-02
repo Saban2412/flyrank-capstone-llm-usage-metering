@@ -18,7 +18,7 @@ import {
 } from "../types/billing.js";
 import { generatePromptHash } from "../utils/promptHash.js";
 import { simulateAiCompletion } from "../utils/llmSimulator.js";
-import { calculateEventCostMicroCents } from "../config/pricing.js";
+import { calculateEventCostMicroDollars } from "../config/pricing.js";
 import { pool } from "../db/pool.js";
 export class BillingService {
   private plansRepo = new PlansRepository();
@@ -171,7 +171,7 @@ export class BillingService {
         );
       }
 
-      const totalCost = calculateEventCostMicroCents(aiCompletion);
+      const totalCost = calculateEventCostMicroDollars(aiCompletion);
 
       const data: CreateUsageEventInput = {
         tenantId,
@@ -183,7 +183,7 @@ export class BillingService {
         reasoningTokens: aiCompletion.reasoningTokens,
         outputTokens: aiCompletion.outputTokens,
         totalTokens: eventTokens, // Samo tokeni ovog događaja!
-        costMicroCents: totalCost,
+        costMicroDollars: totalCost,
         responsePayload: {
           model: aiCompletion.model,
           answer: aiCompletion.answer,
