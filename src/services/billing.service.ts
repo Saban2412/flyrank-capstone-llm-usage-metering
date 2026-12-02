@@ -1,7 +1,7 @@
 import {
   BadRequestError,
   NotFoundError,
-  ToManyRequestError,
+  TooManyRequestError,
   PaymentRequiredError,
   ConflictError,
 } from "../errors/app-error.js";
@@ -27,13 +27,13 @@ export class BillingService {
   private usageRepo = new UsageRepository();
 
   async findAllPlans(): Promise<Plans[]> {
-    const result = await this.plansRepo.findAll();
-    return result;
+    return this.plansRepo.findAll();
   }
+
   async findAllTenants(): Promise<Tenant[]> {
-    const result = await this.tenantRepo.findAllTenants();
-    return result;
+    return this.tenantRepo.findAllTenants();
   }
+
   async findTenantByIdWithSubscription(
     id: number,
   ): Promise<TenantWithSubscription> {
@@ -41,6 +41,7 @@ export class BillingService {
     if (!result) throw new NotFoundError(`Tenant with id ${id} is not found!`);
     return result;
   }
+
   async createTenantWithSubscription(data: {
     name: string;
     email: string;
@@ -51,12 +52,11 @@ export class BillingService {
       throw new BadRequestError(
         `Plan code: ${data.planCode} is not available!`,
       );
-    const tenants = await this.findAllTenants();
-    tenants.forEach((t) => {
-      if (t.email === data.email) {
-        throw new BadRequestError(`Email ${data.email} already exists!`);
-      }
-    });
+    const email = await this.tenantRepo.findByEmail(data.email);
+    if (email) {
+      throw new BadRequestError(`Email ${data.email} already exists!`);
+    }
+
     const result = await this.tenantRepo.createWithSubscription(data);
     if (!result)
       throw new BadRequestError(
@@ -64,34 +64,8 @@ export class BillingService {
       );
     return result;
   }
-  async updateSubscriptionPlan(
-    tenantId: number,
-    planCode: PlanCode,
-  ): Promise<Tenant> {
-    return await this.tenantRepo.updateSubscriptionPlan(tenantId, planCode);
-  }
+
   async createUsageEvent(
-    tenantId: number,
-    prompt: string,
-    idempotencyKey: string,
-  ): Promise<UsageEvent> {
-    return await this.createUsageEventTransaction(
-      tenantId,
-      prompt,
-      idempotencyKey,
-    );
-  }
-  async getPeriodUsage(tenantId: number): Promise<PeriodUsageSummary> {
-    const tenant: TenantWithSubscription =
-      await this.findTenantByIdWithSubscription(tenantId);
-    const usage = await this.usageRepo.getPeriodUsageSummary(
-      tenantId,
-      tenant.subscription.currentPeriodStart,
-      tenant.subscription.currentPeriodEnd,
-    );
-    return usage;
-  }
-  private async createUsageEventTransaction(
     tenantId: number,
     prompt: string,
     idempotencyKey: string,
@@ -99,6 +73,7 @@ export class BillingService {
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
+
       const subscriptionResult = await client.query(
         `SELECT
           s.current_period_start,
@@ -150,10 +125,11 @@ export class BillingService {
         usage.totalApiCalls >= tenant.subscription.maxApiCallsPerMonth ||
         usage.totalTokens >= tenant.subscription.maxTokensPerMonth
       ) {
-        throw new ToManyRequestError(
+        throw new TooManyRequestError(
           "The tenant has exceeded the monthly plan limit!",
         );
       }
+
       const isCacheHit = await this.usageRepo.findByPromptHash(
         tenantId,
         hashPrompt,
@@ -188,7 +164,7 @@ export class BillingService {
         cachedInputTokens: aiCompletion.cachedInputTokens,
         reasoningTokens: aiCompletion.reasoningTokens,
         outputTokens: aiCompletion.outputTokens,
-        totalTokens: eventTokens, // Samo tokeni ovog događaja!
+        totalTokens: eventTokens,
         costMicroDollars: totalCost,
         responsePayload: {
           model: aiCompletion.model,
@@ -206,5 +182,15 @@ export class BillingService {
     } finally {
       client.release();
     }
+  }
+
+  async getPeriodUsage(tenantId: number): Promise<PeriodUsageSummary> {
+    const tenant: TenantWithSubscription =
+      await this.findTenantByIdWithSubscription(tenantId);
+    return this.usageRepo.getPeriodUsageSummary(
+      tenantId,
+      tenant.subscription.currentPeriodStart,
+      tenant.subscription.currentPeriodEnd,
+    );
   }
 }

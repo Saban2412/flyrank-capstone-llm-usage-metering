@@ -2,7 +2,6 @@ import express from "express";
 import { Request, Response } from "express";
 import { pool } from "./db/pool.js";
 import routerBilling from "./routes/billing.routes.js";
-import { BillingController } from "./controllers/billing.controller.js";
 import { globalErrorHandler } from "./middlewares/error.middleware.js";
 import { StripeService } from "./services/stripe.service.js";
 import { StripeController } from "./controllers/stripe.controller.js";

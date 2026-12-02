@@ -65,6 +65,7 @@ export class UsageRepository {
     if (eventRes.rows.length === 0) return undefined;
     return mapRowsToUsageEvent(eventRes.rows[0]);
   }
+
   async getPeriodUsageSummary(
     tenantId: number,
     periodStart: Date,
@@ -90,13 +91,7 @@ export class UsageRepository {
     const usage = mapRowsToPeriodUsageSummary(usageRes.rows[0]);
     return usage;
   }
-  async findByTenantId(tenantId: number): Promise<UsageEvent[]> {
-    const result = await pool.query(
-      `SELECT * FROM usage_events WHERE tenant_id = $1 ORDER BY recorded_at ASC`,
-      [tenantId],
-    );
-    return result.rows.map(mapRowsToUsageEvent);
-  }
+
   async findByPromptHash(
     tenantId: number,
     promptHash: string,
@@ -110,7 +105,6 @@ export class UsageRepository {
     return true;
   }
 
-  // nova metoda createUsageEvent sa zakljucavanjem
   async createUsageEvent(
     data: CreateUsageEventInput,
     client: PoolClient,
