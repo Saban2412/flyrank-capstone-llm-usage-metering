@@ -57,13 +57,13 @@ move transaction coordination out of the service in a larger system.
 
 ---
 
-## Quick Start (One-Command Setup)
+## Quick Start
 
 ### Prerequisites
 
-- Docker & Docker Compose
-- Node.js 20+ (for running the local Vitest test suite)
-- A free Stripe Sandbox account (`sk_test_...` and a recurring monthly `price_...`)
+- Docker Engine/Desktop with Docker Compose v2
+- Node.js 20+ and npm if you want to run the test suite from the host
+- Stripe Sandbox credentials are needed only for a live Checkout walkthrough; they are not required for the automated tests
 
 ### 1. Configure Environment
 
@@ -71,21 +71,53 @@ move transaction coordination out of the service in a larger system.
 cp .env.example .env
 ```
 
-### 2. Start All Services (PostgreSQL + Migrations + API + Stripe CLI)
+On Windows PowerShell, use `Copy-Item .env.example .env` instead. The example
+Stripe values are placeholders that pass startup validation; replace them with
+valid Sandbox credentials only when testing an actual Stripe Checkout. Do not
+commit real credentials.
+
+### 2. Start PostgreSQL and the API
 
 ```bash
-docker compose up -d
+docker compose up -d postgres api
 ```
 
-_(Migrations run automatically on container startup via `npm run migrate && npm run dev`, seeding `FREE` and `PRO` plans)._
-
-### 3. Run the Automated Test Suite
+The API container applies pending migrations and seeds the `FREE` and `PRO`
+plans before starting the development server. Confirm startup and migration
+completion with:
 
 ```bash
-npm install
-npm test
+docker compose logs api
 ```
 
+### 3. Run the Automated Integration Tests
+
+```bash
+docker compose exec api npm test
+```
+
+The tests use the PostgreSQL service and truncate tenant, subscription, usage,
+and webhook-event tables before running, so they erase existing records in
+those tables. Run them only against a disposable development/test database
+(ideally before entering demo data). To run tests from the host instead, run
+`npm ci` and `npm test`; `.env.example` configures the database host port as
+`5436`.
+
+### Optional: Run a Live Stripe Sandbox Checkout
+
+Replace the Stripe placeholders in `.env` with valid Sandbox credentials and
+authenticate the Stripe CLI, which stores its login under the ignored
+`.stripe-config/` directory:
+
+```bash
+docker compose run --rm stripe-cli login
+docker compose up -d stripe-cli
+```
+
+The CLI forwards `checkout.session.completed` events to the local webhook.
+Starting `postgres` and `api` alone avoids requiring Stripe CLI authentication
+when the goal is only to run the application and automated tests. Stop the
+containers with `docker compose down`; this preserves the database volume.
 ---
 
 ## API Reference
