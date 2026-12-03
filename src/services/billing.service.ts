@@ -21,6 +21,7 @@ import { generatePromptHash } from "../utils/promptHash.js";
 import { simulateAiCompletion } from "../utils/llmSimulator.js";
 import { calculateEventCostMicroDollars } from "../config/pricing.js";
 import { pool } from "../db/pool.js";
+import { generateTenantApiKey } from "../utils/apiKeyGenerator.js";
 export class BillingService {
   private plansRepo = new PlansRepository();
   private tenantRepo = new TenantRepository();
@@ -46,7 +47,7 @@ export class BillingService {
     name: string;
     email: string;
     planCode: PlanCode;
-  }): Promise<Tenant> {
+  }): Promise<{ tenant: Tenant; apiKey: string }> {
     const plan = await this.plansRepo.findByCode(data.planCode);
     if (!plan)
       throw new BadRequestError(
@@ -57,12 +58,19 @@ export class BillingService {
       throw new BadRequestError(`Email ${data.email} already exists!`);
     }
 
-    const result = await this.tenantRepo.createWithSubscription(data);
+    const { rawApiKey, apiKeyHash } = generateTenantApiKey();
+    const result = await this.tenantRepo.createWithSubscription({
+      ...data,
+      apiKeyHash,
+    });
     if (!result)
       throw new BadRequestError(
         "Wrong data format provided! Email and Name must be type of string.",
       );
-    return result;
+    return {
+      tenant: result,
+      apiKey: rawApiKey,
+    };
   }
 
   async createUsageEvent(

@@ -80,10 +80,22 @@ export class TenantRepository {
     return mapRowToTenantWithSubscription(tenantWithSubscription.rows[0]);
   }
 
+  async findTenantIdByApiKeyHash(
+    apiKeyHash: string,
+  ): Promise<number | undefined> {
+    const result = await pool.query<{ id: number | string }>(
+      `SELECT id FROM tenants WHERE api_key_hash = $1 LIMIT 1;`,
+      [apiKeyHash],
+    );
+    if (result.rows.length === 0) return undefined;
+    return mapToSafeInteger(result.rows[0]!.id, "tenants.id");
+  }
+
   async createWithSubscription(data: {
     name: string;
     email: string;
     planCode: PlanCode;
+    apiKeyHash: string;
   }): Promise<TenantWithSubscription | undefined> {
     const client = await pool.connect();
 
@@ -100,11 +112,11 @@ export class TenantRepository {
       }
 
       const tenantRes = await client.query(
-        `INSERT INTO tenants (name, email)
+        `INSERT INTO tenants (name, email, api_key_hash)
        VALUES ($1, $2)
-       ON CONFLICT (email) DO NOTHING
+       ON CONFLICT (email, api_key_hash) DO NOTHING
        RETURNING *`,
-        [data.name, data.email.toLowerCase()],
+        [data.name, data.email.toLowerCase(), data.apiKeyHash],
       );
 
       if (tenantRes.rows.length === 0) {
