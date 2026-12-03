@@ -12,6 +12,7 @@ import {
 
 describe("Usage Metering & Billing Engine - Integration & Pricing Tests", () => {
   let tenantId: number;
+  let tenantApiKey: string;
   let sharedStripePayload: string;
   let sharedStripeSignature: string;
 
@@ -32,16 +33,74 @@ describe("Usage Metering & Billing Engine - Integration & Pricing Tests", () => 
     });
 
     expect(res.status).toBe(201);
-    expect(res.body.id).toBeDefined();
-    expect(res.body.subscription.planCode).toBe("FREE");
-    expect(res.body.subscription.maxTokensPerMonth).toBe(1500);
+    expect(res.body.tenant.id).toBeDefined();
+    expect(res.body.tenant.subscription.planCode).toBe("FREE");
+    expect(res.body.tenant.subscription.maxTokensPerMonth).toBe(1500);
+    expect(res.body.apiKey).toMatch(/^sk_tenant_[0-9a-f]{48}$/);
 
-    tenantId = res.body.id;
+    tenantId = res.body.tenant.id;
+    tenantApiKey = res.body.apiKey;
+
+    const keyHashResult = await pool.query(
+      "SELECT api_key_hash FROM tenants WHERE id = $1",
+      [tenantId],
+    );
+    expect(keyHashResult.rows[0].api_key_hash).not.toBe(tenantApiKey);
+    expect(keyHashResult.rows[0].api_key_hash).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it("authenticates the tenant API key and rejects missing or invalid keys", async () => {
+    const missingKey = await request(app).get(`/api/tenants/${tenantId}`);
+    const invalidKey = await request(app)
+      .get(`/api/tenants/${tenantId}`)
+      .set("Authorization", "Bearer invalid-api-key");
+    const validKey = await request(app)
+      .get(`/api/tenants/${tenantId}`)
+      .set("x-api-key", tenantApiKey);
+
+    expect(missingKey.status).toBe(401);
+    expect(invalidKey.status).toBe(401);
+    expect(validKey.status).toBe(200);
+    expect(validKey.body.id).toBe(tenantId);
+  });
+
+  it("prevents a tenant API key from accessing another tenant's resources", async () => {
+    const otherTenantRes = await request(app)
+      .post("/api/tenants")
+      .send({
+        name: "Other Tenant",
+        email: `other-tenant-${crypto.randomUUID()}@example.com`,
+      });
+
+    expect(otherTenantRes.status).toBe(201);
+    const otherTenantId = otherTenantRes.body.tenant.id;
+
+    const profile = await request(app)
+      .get(`/api/tenants/${otherTenantId}`)
+      .set("Authorization", `Bearer ${tenantApiKey}`);
+    const usage = await request(app)
+      .get(`/api/tenants/${otherTenantId}/usage`)
+      .set("Authorization", `Bearer ${tenantApiKey}`);
+    const generation = await request(app)
+      .post("/api/generate")
+      .set("Authorization", `Bearer ${tenantApiKey}`)
+      .set("Idempotency-Key", crypto.randomUUID())
+      .send({ id: otherTenantId, prompt: "cross tenant access attempt" });
+    const checkout = await request(app)
+      .post("/api/billing/checkout")
+      .set("Authorization", `Bearer ${tenantApiKey}`)
+      .send({ tenantId: otherTenantId });
+
+    expect(profile.status).toBe(403);
+    expect(usage.status).toBe(403);
+    expect(generation.status).toBe(403);
+    expect(checkout.status).toBe(403);
   });
 
   it("2. Executes a standard AI request and calculates micro-dollar costs accurately", async () => {
     const res = await request(app)
       .post("/api/generate")
+      .set("Authorization", `Bearer ${tenantApiKey}`)
       .set("Idempotency-Key", crypto.randomUUID())
       .send({
         id: tenantId,
@@ -58,11 +117,13 @@ describe("Usage Metering & Billing Engine - Integration & Pricing Tests", () => 
 
     const first = await request(app)
       .post("/api/generate")
+      .set("Authorization", `Bearer ${tenantApiKey}`)
       .set("Idempotency-Key", sharedKey)
       .send({ id: tenantId, prompt: "First call with shared key" });
 
     const second = await request(app)
       .post("/api/generate")
+      .set("Authorization", `Bearer ${tenantApiKey}`)
       .set("Idempotency-Key", sharedKey)
       .send({ id: tenantId, prompt: "First call with shared key" });
 
@@ -79,6 +140,7 @@ describe("Usage Metering & Billing Engine - Integration & Pricing Tests", () => 
   it("4. Detects a Prompt Cache Hit for an identical prompt and bills discounted cached tokens", async () => {
     const res = await request(app)
       .post("/api/generate")
+      .set("Authorization", `Bearer ${tenantApiKey}`)
       .set("Idempotency-Key", crypto.randomUUID())
       .send({
         id: tenantId,
@@ -95,6 +157,7 @@ describe("Usage Metering & Billing Engine - Integration & Pricing Tests", () => 
   it("5. Triggers Quota Gate (402 Payment Required) when a request would exceed remaining monthly quota", async () => {
     const res = await request(app)
       .post("/api/generate")
+      .set("Authorization", `Bearer ${tenantApiKey}`)
       .set("Idempotency-Key", crypto.randomUUID())
       .send({
         id: tenantId,
@@ -148,6 +211,7 @@ describe("Usage Metering & Billing Engine - Integration & Pricing Tests", () => 
 
     const generateRes = await request(app)
       .post("/api/generate")
+      .set("Authorization", `Bearer ${tenantApiKey}`)
       .set("Idempotency-Key", crypto.randomUUID())
       .send({
         id: tenantId,
@@ -203,7 +267,9 @@ describe("Usage Metering & Billing Engine - Integration & Pricing Tests", () => 
     expect(reasoningCost).toBe(6600);
 
     // Events: 1800 + 1800 + 1320 + 6600 = 11,520 micro-dollars | Tokens: 350 + 350 + 300 + 1050 = 2,050
-    const usageRes = await request(app).get(`/api/tenants/${tenantId}/usage`);
+    const usageRes = await request(app)
+      .get(`/api/tenants/${tenantId}/usage`)
+      .set("Authorization", `Bearer ${tenantApiKey}`);
     expect(usageRes.status).toBe(200);
     expect(usageRes.body.totalApiCalls).toBe(1);
     expect(usageRes.body.totalTokens).toBe(1050);
@@ -229,7 +295,8 @@ describe("Usage Metering & Billing Engine - Integration & Pricing Tests", () => 
       });
 
     expect(tenantRes.status).toBe(201);
-    const concurrencyTenantId = tenantRes.body.id;
+    const concurrencyTenantId = tenantRes.body.tenant.id;
+    const concurrencyApiKey = tenantRes.body.apiKey;
 
     await pool.query(
       `INSERT INTO usage_events (
@@ -253,6 +320,7 @@ describe("Usage Metering & Billing Engine - Integration & Pricing Tests", () => 
     const responses = await Promise.all([
       request(app)
         .post("/api/generate")
+        .set("Authorization", `Bearer ${concurrencyApiKey}`)
         .set("Idempotency-Key", crypto.randomUUID())
         .send({
           id: concurrencyTenantId,
@@ -260,6 +328,7 @@ describe("Usage Metering & Billing Engine - Integration & Pricing Tests", () => 
         }),
       request(app)
         .post("/api/generate")
+        .set("Authorization", `Bearer ${concurrencyApiKey}`)
         .set("Idempotency-Key", crypto.randomUUID())
         .send({
           id: concurrencyTenantId,
@@ -292,16 +361,18 @@ describe("Usage Metering & Billing Engine - Integration & Pricing Tests", () => 
         email: `idempotency-payload-${crypto.randomUUID()}@example.com`,
       });
     expect(tenantRes.status).toBe(201);
-
-    const testTenantId = tenantRes.body.id;
+    const testTenantId = tenantRes.body.tenant.id;
+    const testTenantApiKey = tenantRes.body.apiKey;
     const idempotencyKey = crypto.randomUUID();
 
     const first = await request(app)
       .post("/api/generate")
+      .set("Authorization", `Bearer ${testTenantApiKey}`)
       .set("Idempotency-Key", idempotencyKey)
       .send({ id: testTenantId, prompt: "original prompt" });
     const retry = await request(app)
       .post("/api/generate")
+      .set("Authorization", `Bearer ${testTenantApiKey}`)
       .set("Idempotency-Key", idempotencyKey)
       .send({ id: testTenantId, prompt: "different prompt" });
 
@@ -334,17 +405,21 @@ describe("Usage Metering & Billing Engine - Integration & Pricing Tests", () => 
     expect(firstTenantRes.status).toBe(201);
     expect(secondTenantRes.status).toBe(201);
 
-    const firstTenantId = firstTenantRes.body.id;
-    const secondTenantId = secondTenantRes.body.id;
+    const firstTenantId = firstTenantRes.body.tenant.id;
+    const secondTenantId = secondTenantRes.body.tenant.id;
+    const firstTenantApiKey = firstTenantRes.body.apiKey;
+    const secondTenantApiKey = secondTenantRes.body.apiKey;
     const idempotencyKey = crypto.randomUUID();
 
     const [first, second] = await Promise.all([
       request(app)
         .post("/api/generate")
+        .set("Authorization", `Bearer ${firstTenantApiKey}`)
         .set("Idempotency-Key", idempotencyKey)
         .send({ id: firstTenantId, prompt: "first tenant prompt" }),
       request(app)
         .post("/api/generate")
+        .set("Authorization", `Bearer ${secondTenantApiKey}`)
         .set("Idempotency-Key", idempotencyKey)
         .send({ id: secondTenantId, prompt: "second tenant prompt" }),
     ]);

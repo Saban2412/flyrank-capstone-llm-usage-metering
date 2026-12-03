@@ -113,8 +113,8 @@ export class TenantRepository {
 
       const tenantRes = await client.query(
         `INSERT INTO tenants (name, email, api_key_hash)
-       VALUES ($1, $2)
-       ON CONFLICT (email, api_key_hash) DO NOTHING
+       VALUES ($1, $2, $3)
+       ON CONFLICT (email) DO NOTHING
        RETURNING *`,
         [data.name, data.email.toLowerCase(), data.apiKeyHash],
       );

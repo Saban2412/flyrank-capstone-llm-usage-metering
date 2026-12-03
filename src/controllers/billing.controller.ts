@@ -15,10 +15,6 @@ export class BillingController {
     const plans = await service.findAllPlans();
     res.status(200).json(plans);
   }
-  async getAllTenants(req: Request, res: Response): Promise<void> {
-    const tenants = await service.findAllTenants();
-    res.status(200).json(tenants);
-  }
   async getTenantByIdWithSubscription(
     req: Request,
     res: Response,

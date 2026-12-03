@@ -9,7 +9,6 @@ router.get("/plans", (req, res) => controller.getAllPlans(req, res));
 router.post("/tenants", (req, res) =>
   controller.createTenantWithSubscription(req, res),
 );
-router.get("/tenants", (req, res) => controller.getAllTenants(req, res));
 
 //zaštićene rute
 router.get("/tenants/:id", authenticateTenant, (req, res) =>
