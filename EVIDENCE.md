@@ -1,6 +1,6 @@
 # Definition of Done — Verification Evidence
 
-Every requirement from Section 6 of the Capstone Brief is verified below with direct test outputs and system transcripts.
+This document records the current prototype's tested behavior and known gaps. A passing test establishes only the scenario it exercises; it does not imply production readiness or complete Stripe lifecycle support.
 
 ---
 
@@ -31,6 +31,8 @@ Every requirement from Section 6 of the Capstone Brief is verified below with di
 - Mechanism:
   - Quota Gate 1 (`429 Too Many Requests`): Triggered if `currentUsage >= planLimit` before execution.
   - Quota Gate 2 (`402 Payment Required`): Triggered if `currentUsage + requestedTokens > planLimit`, returning a structured JSON error explaining that the request exceeds remaining monthly quota and requires upgrading to `PRO`.
+- **Concurrent near-limit scenario:** Seeded usage is 1,000 tokens with a FREE limit of 1,500. Two simultaneous 350-token requests yield one `201` and one `402`; the database contains two rows including the seed and totals 1,350 tokens.
+- **Exact boundary scenario:** Seeded usage is 1,150 tokens; a 350-token request succeeds at exactly 1,500. The next request receives `429`, and persisted usage remains 1,500.
 
 ---
 
@@ -46,45 +48,62 @@ Every requirement from Section 6 of the Capstone Brief is verified below with di
 
 - Test outputs:
   - `✓ 2. Executes a standard AI request and calculates micro-dollar costs accurately`
-  - `✓ 4. Detects a Prompt Cache Hit for an identical prompt and bills discounted cached tokens 34ms`
-  - `✓ 9. Verifies pinned AI token pricing math and monthly usage rollup endpoint 40ms`
+  - `✓ 4. Detects a Prompt Cache Hit for an identical prompt and bills discounted cached tokens`
+  - `✓ 9. Verifies pinned AI token pricing math and monthly usage rollup endpoint`
 - Pinned Math Verified (micro-dollars; `$1 = 1,000,000`):
   - Standard request (`100` input, `250` output, `1` call) = `1,800` micro-dollars (`$0.0018`).
   - Cached prompt hit (`20` input, `100` cached input, `180` output, `1` call) = `1,320` micro-dollars (`$0.00132`).
   - Reasoning request (`150` input, `400` reasoning, `500` output, `1` call) = `6,600` micro-dollars (`$0.0066`).
   - Pricing rejects calculated results outside JavaScript's safe-integer range using `Number.isSafeInteger`.
   - `GET /api/tenants/:id/usage` aggregates `COALESCE(SUM(...), 0)` within `[current_period_start, current_period_end)`.
+- PostgreSQL `BIGINT` stores integer values exactly. The TypeScript application maps cost values into JavaScript `number` only after `Number.isSafeInteger` validation; the supported exact application range is narrower than PostgreSQL's full `BIGINT` range.
+
+---
+
+## PROMPT CACHE
+
+- The cache hashes prompt text after trimming whitespace and lowercasing.
+- The identical-prompt test verifies a hash match and discounted simulator token breakdown.
+- This is exact normalized-text matching, not semantic similarity; paraphrases do not match, and the prototype does not cache or replay a real LLM response.
+
+---
+
+## API KEY AUTHENTICATION & TENANT ISOLATION
+
+- Tenant creation returns a random API key once; the integration test checks that the database stores a 64-character SHA-256 hash rather than the raw key.
+- Protected routes reject a missing or invalid key with `401`, accept the correct tenant key, and deny cross-tenant profile, usage, generation, and checkout requests with `403`.
+- The tenant-list endpoint is not exposed. Plan lookup and tenant creation remain public onboarding endpoints.
+- This is tenant-scoped API key authentication. Individual user accounts, roles, key rotation/revocation, registration rate limits, and database row-level security are not implemented.
 
 ---
 
 ## STRIPE INTEGRATION
 
-### [x] Subscription checkout works end-to-end in Stripe test mode.
+### [x] Signed Stripe webhook verification and selected subscription transitions are tested.
 
-### [x] Webhooks verify signatures, ignore duplicate events, and update tenant plan/status.
+### [ ] Full checkout and recurring subscription lifecycle are not covered by the automated integration suite.
 
-**Proof (Vitest Integration Tests #6, #7, and #8 + Live Stripe CLI Sandbox Forwarding):**
+**Proof (Vitest integration tests):**
 
-- Test outputs:
-  - `✓ 6. Rejects forged Stripe Webhooks with an invalid signature (400 Bad Request) 19ms`
-  - `✓ 7. Processes a validly signed Stripe Webhook and upgrades the tenant to the PRO plan 97ms`
-  - `✓ 8. Deduplicates replayed Stripe Webhook events cleanly (idempotent webhook handling) 18ms`
-- Live Stripe CLI Transcript:
-  - `--> checkout.session.completed [evt_...]`
-  - `<-- [200] POST http://api:3000/api/webhooks/stripe [evt_...]`
+- A forged signature returns `400`; a test-signed `checkout.session.completed` event changes the tenant to PRO; replaying the event does not create another processed-event row.
 - Mechanism: `/api/webhooks/stripe` is mounted before `express.json()` using `express.raw({ type: "application/json" })`. Signatures are verified with `stripe.webhooks.constructEvent()`, and event IDs are recorded inside an ACID transaction in `processed_webhook_events` (`ON CONFLICT DO NOTHING`) to ignore duplicate replays.
+- Checkout session creation calls Stripe, but automated tests do not complete an external checkout/payment. Renewal (`invoice.paid`), `PAST_DUE`, general status/period synchronization, and proration are not implemented.
 
 ---
 
 ## DATA MODEL, TESTS & DOCUMENTATION
 
-### [x] Usage and idempotency queries are scoped by tenant ID; authentication/authorization is not implemented yet.
+### [x] Usage and idempotency queries are scoped by tenant ID; protected API routes enforce tenant API-key identity.
 
-### [x] Tests cover: same-tenant idempotency, payload mismatch, cross-tenant key reuse, quota boundary cases, cost calculations, and webhook handling.
+### [x] Tests cover: API key access, tenant isolation, idempotency retry and mismatch, same key across tenants, concurrent quota requests, exact quota boundary, pricing, and selected webhook cases.
 
 ### [x] README + architecture diagram + setup instructions; submission-pack files present.
 
-**Proof (Full Test Suite Run):**
+**Latest local verification (December 3, 2026):**
 
+- `npm run build` — passed.
+- `npm test` — passed against the configured local PostgreSQL database:
 - `Test Files  1 passed (1)`
-- `Tests  12 passed (12)`
+- `Tests  15 passed (15)`
+
+The integration test setup truncates its database tables. These results are local test evidence, not a production-scale load test or a live recurring billing evaluation.
