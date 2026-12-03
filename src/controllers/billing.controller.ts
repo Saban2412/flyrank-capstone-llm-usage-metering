@@ -6,6 +6,7 @@ import {
   idempotencyKeySchema,
   promptSchema,
 } from "../schemas/billing.schema.js";
+import { ForbiddenError } from "../errors/app-error.js";
 
 const service = new BillingService();
 
@@ -23,6 +24,11 @@ export class BillingController {
     res: Response,
   ): Promise<void> {
     const { id } = idParamSchema.parse(req.params);
+    if (req.authenticatedTenantId !== id) {
+      throw new ForbiddenError(
+        "Access denied: API key does not belong to the requested tenant.",
+      );
+    }
     const tenant = await service.findTenantByIdWithSubscription(id);
     res.status(200).json(tenant);
   }
@@ -44,6 +50,11 @@ export class BillingController {
       req.headers,
     );
     const { prompt } = promptSchema.parse(req.body);
+    if (req.authenticatedTenantId !== id) {
+      throw new ForbiddenError(
+        "Access denied: API key does not belong to the requested tenant.",
+      );
+    }
     const usageEvent = await service.createUsageEvent(
       id,
       prompt,
@@ -53,6 +64,11 @@ export class BillingController {
   }
   async getUsageSummary(req: Request, res: Response): Promise<void> {
     const { id: tenantId } = idParamSchema.parse(req.params);
+    if (req.authenticatedTenantId !== tenantId) {
+      throw new ForbiddenError(
+        "Access denied: API key does not belong to the requested tenant.",
+      );
+    }
     const usage = await service.getPeriodUsage(tenantId);
     res.status(200).json(usage);
   }

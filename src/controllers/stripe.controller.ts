@@ -1,7 +1,7 @@
 import { Request, Response, NextFunction } from "express";
 import { z } from "zod";
 import { StripeService } from "../services/stripe.service.js";
-import { BadRequestError } from "../errors/app-error.js";
+import { BadRequestError, ForbiddenError } from "../errors/app-error.js";
 
 const checkoutSchema = z.object({
   tenantId: z.coerce.number().int().positive(),
@@ -13,6 +13,11 @@ export class StripeController {
   createCheckout = async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { tenantId } = checkoutSchema.parse(req.body);
+      if (req.authenticatedTenantId !== tenantId) {
+        throw new ForbiddenError(
+          "Access denied: API key does not belong to the requested tenant.",
+        );
+      }
       const result =
         await this.stripeService.createProCheckoutSession(tenantId);
       res.status(201).json(result);
