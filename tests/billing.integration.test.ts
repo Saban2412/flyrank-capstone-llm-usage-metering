@@ -353,6 +353,66 @@ describe("Usage Metering & Billing Engine - Integration & Pricing Tests", () => 
     expect(usageRes.rows[0].total_tokens).toBe(1350);
   });
 
+  it("allows usage exactly at the token limit and rejects the next request", async () => {
+    const tenantRes = await request(app)
+      .post("/api/tenants")
+      .send({
+        name: "Exact Quota Boundary",
+        email: `quota-boundary-${crypto.randomUUID()}@example.com`,
+      });
+
+    expect(tenantRes.status).toBe(201);
+    const boundaryTenantId = tenantRes.body.tenant.id;
+    const boundaryApiKey = tenantRes.body.apiKey;
+
+    await pool.query(
+      `INSERT INTO usage_events (
+        tenant_id, idempotency_key, endpoint, api_calls,
+        input_tokens, cached_input_tokens, reasoning_tokens,
+        output_tokens, total_tokens, cost_micro_dollars,
+        response_payload, prompt_hash
+      )
+      VALUES (
+        $1, $2, 'POST /api/generate', 0,
+        1150, 0, 0, 0, 1150, 0,
+        $3::jsonb, NULL
+      )`,
+      [
+        boundaryTenantId,
+        crypto.randomUUID(),
+        JSON.stringify({ seededForQuotaBoundaryTest: true }),
+      ],
+    );
+
+    const reachesLimit = await request(app)
+      .post("/api/generate")
+      .set("Authorization", `Bearer ${boundaryApiKey}`)
+      .set("Idempotency-Key", crypto.randomUUID())
+      .send({ id: boundaryTenantId, prompt: "exact boundary standard request" });
+
+    expect(reachesLimit.status).toBe(201);
+    expect(reachesLimit.body.totalTokens).toBe(350);
+
+    const overLimit = await request(app)
+      .post("/api/generate")
+      .set("Authorization", `Bearer ${boundaryApiKey}`)
+      .set("Idempotency-Key", crypto.randomUUID())
+      .send({ id: boundaryTenantId, prompt: "one more standard request" });
+
+    expect(overLimit.status).toBe(429);
+
+    const usageRes = await pool.query(
+      `SELECT
+        COUNT(*)::int AS event_count,
+        SUM(total_tokens)::int AS total_tokens
+      FROM usage_events
+      WHERE tenant_id = $1`,
+      [boundaryTenantId],
+    );
+    expect(usageRes.rows[0].event_count).toBe(2);
+    expect(usageRes.rows[0].total_tokens).toBe(1500);
+  });
+
   it("rejects reusing a tenant's idempotency key with a different prompt", async () => {
     const tenantRes = await request(app)
       .post("/api/tenants")
